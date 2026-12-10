@@ -1,8 +1,17 @@
-"""API tests for the Lúmen store backend.
+"""Tests de la API/backend de la tienda Lúmen.
 
-The suite exercises the JSON contract served by ``routes.py`` against a real
-SQLite database (in-memory, shared connection) seeded with the original
-catalog.
+Este archivo prueba el contrato JSON expuesto por routes.py usando una base
+SQLite real en memoria (no mock de DB), con el catálogo sembrado.
+
+Qué valida principalmente:
+- listado de productos y filtros;
+- listado de categorías;
+- checkout (cálculo de totales, descuento de stock, validaciones y errores);
+- consulta de pedidos;
+- seguridad básica (headers, CSRF, rate limit en un cliente seguro).
+
+Nota: hay fixtures separadas para app/cliente "normal" (sin CSRF/rate limit
+para facilitar tests de API) y secure_client (con seguridad activa).
 """
 
 import re
@@ -12,12 +21,15 @@ from pathlib import Path
 import pytest
 from sqlalchemy.pool import StaticPool
 
-# Make the project root importable when pytest is invoked from anywhere.
+# Permite importar app/models/routes cuando pytest se ejecuta desde otra carpeta.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+# Regex para validar formato de número de pedido: LUM-00000 a LUM-99999.
 ORDER_NUMBER_RE = re.compile(r"^LUM-\d{5}$")
 
 
+# Fixture: crea app de test con DB SQLite en memoria compartida (StaticPool).
+# CSRF y rate limit desactivados para probar la API funcional sin fricción.
 @pytest.fixture()
 def app():
     """Application bound to an in-memory SQLite database seeded with the catalog."""
@@ -44,6 +56,8 @@ def app():
         db.drop_all()
 
 
+# Fixture: cliente con seguridad activa (CSRF y rate limit habilitados).
+# Se usa para tests de seguridad.
 @pytest.fixture()
 def secure_client():
     """Test client with CSRF protection and rate limiting turned on."""
@@ -69,12 +83,14 @@ def secure_client():
         db.drop_all()
 
 
+# Fixture: cliente de Flask para hacer requests HTTP de prueba.
 @pytest.fixture()
 def client(app):
     """Flask test client bound to the seeded application."""
     return app.test_client()
 
 
+# Helper: lee stock real desde la DB (sirve para verificar efectos del checkout).
 def _product_stock(app, product_id):
     """Read the persisted stock of a product from the database."""
     from models import db, Product
@@ -85,6 +101,7 @@ def _product_stock(app, product_id):
         return product.stock
 
 
+# Helper: cuenta pedidos persistidos en DB.
 def _order_count(app):
     """Count persisted orders."""
     from models import db, Order

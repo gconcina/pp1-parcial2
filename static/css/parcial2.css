@@ -1,3 +1,19 @@
+/*
+ * Hoja de estilos de la tienda Lúmen.
+ *
+ * Organiza la apariencia visual del frontend:
+ * - variables de color (tema)
+ * - estilos base y tipografía
+ * - navbar, hero/banner
+ * - cards de productos
+ * - botón flotante de carrito
+ * - widget de chat
+ * - filas del carrito en offcanvas
+ *
+ * Se usa junto con Bootstrap 5 (que aporta layout y componentes base).
+ */
+
+/* Variables CSS globales (paleta y colores reutilizables). */
 :root {
   --primary-color: #2b4c7e;
   --accent-color: #e06d53;
@@ -16,7 +32,7 @@ h1, h2, h3, h4, .font-heading {
   font-family: 'Jost', sans-serif;
 }
 
-/* Navbar Custom Styles */
+/* Navbar: logo y marca de la tienda. */
 .navbar-brand-logo {
   width: 40px;
   height: 40px;
@@ -29,7 +45,7 @@ h1, h2, h3, h4, .font-heading {
   font-size: 1.25rem;
 }
 
-/* Hero Banner */
+/* Hero/banner principal de la portada. */
 .hero-banner {
   background: linear-gradient(135deg, #1e3a8a 0%, #2563eb 50%, #3b82f6 100%);
   color: white;
@@ -51,7 +67,7 @@ h1, h2, h3, h4, .font-heading {
   pointer-events: none;
 }
 
-/* Product Cards Styling */
+/* Cards de productos del catálogo. */
 .product-card {
   border: 1px solid var(--card-border);
   border-radius: 16px;
@@ -118,7 +134,7 @@ h1, h2, h3, h4, .font-heading {
   transform: scale(1.02);
 }
 
-/* Floating Cart Button */
+/* Botón flotante para abrir el carrito. */
 .btn-floating-cart {
   position: fixed;
   bottom: 24px;
@@ -143,7 +159,7 @@ h1, h2, h3, h4, .font-heading {
   color: white;
 }
 
-/* Chatbot widget */
+/* Widget de chat (botón, panel, mensajes, sugerencias). */
 .chat-toggle {
   position: fixed;
   bottom: 24px;
@@ -241,7 +257,7 @@ h1, h2, h3, h4, .font-heading {
   font-style: italic;
 }
 
-/* Cart Badge */
+/* Badge contador del carrito (cantidad total de unidades). */
 .cart-badge-count {
   position: absolute;
   top: -4px;
@@ -259,7 +275,7 @@ h1, h2, h3, h4, .font-heading {
   border: 2px solid white;
 }
 
-/* Offcanvas Cart Item Styling */
+/* Estilo de cada fila/item dentro del carrito lateral. */
 .cart-item-row {
   background: white;
   border: 1px solid var(--card-border);

@@ -1,15 +1,15 @@
-"""Seguridad de la aplicación Lúmen.
+"""Configuración de seguridad de la aplicación Lúmen.
 
-Acá se juntan todas las protecciones pedidas para el parcial:
+Este módulo centraliza las protecciones pedidas en el parcial:
 
-- Sesiones seguras: la cookie de sesión no se puede leer desde JavaScript
-  (HttpOnly) y no se manda desde otros sitios (SameSite).
-- CSRF: Flask-WTF exige un token en cada POST.
-- XSS: cabecera Content-Security-Policy que solo deja cargar scripts
-  propios y de los CDN que usa la página.
-- Fuerza bruta: Flask-Limiter limita cuántas peticiones puede hacer una IP.
-- Secuestro de clic (clickjacking): cabecera X-Frame-Options para que la
-  página no se pueda meter dentro de un <iframe> de otro sitio.
+- Sesiones seguras: cookie HttpOnly y SameSite para reducir riesgo de robo
+  de sesión y envío cross-site.
+- CSRF: Flask-WTF exige un token válido en requests POST.
+- CSP (Content-Security-Policy): limita desde dónde se pueden cargar scripts,
+  estilos, imágenes, etc.
+- Rate limiting: Flask-Limiter limita la cantidad de requests por IP.
+- Anti clickjacking: cabecera X-Frame-Options para evitar iframes externos.
+- Cabeceras extra: X-Content-Type-Options para evitar MIME sniffing.
 """
 
 from flask import jsonify
@@ -17,17 +17,24 @@ from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
 from flask_wtf.csrf import CSRFError, CSRFProtect
 
+# Extensión de Flask-WTF que valida tokens CSRF.
 csrf = CSRFProtect()
 
-#: Límite general por IP; las rutas sensibles tienen uno más estricto.
+# Limitador de requests por IP.
+# default_limits aplica a todas las rutas salvo que una ruta defina su propio límite.
+# storage_uri="memory://" guarda contadores en memoria (simple para desarrollo/tests).
 limiter = Limiter(
     key_func=get_remote_address,
     default_limits=["200 per hour"],
     storage_uri="memory://",
 )
 
-#: Solo se permite cargar recursos propios y de los CDN de Bootstrap y
-#: FontAwesome. Las imágenes de productos vienen de varios sitios https.
+# Política CSP: whitelist de orígenes permitidos.
+# - scripts propios y CDN de Bootstrap;
+# - estilos propios + Bootstrap + FontAwesome (+ inline por compatibilidad);
+# - fuentes propias y FontAwesome;
+# - imágenes propias, https y data: (las imágenes del catálogo vienen de URLs externas);
+# - no permite embeber la app en iframes de otros sitios.
 CONTENT_SECURITY_POLICY = (
     "default-src 'self'; "
     "script-src 'self' https://cdn.jsdelivr.net; "
@@ -42,38 +49,47 @@ CONTENT_SECURITY_POLICY = (
 
 
 def init_security(app):
-    """Activa todas las protecciones sobre la aplicación."""
+    """Activa todas las protecciones sobre la aplicación Flask."""
 
-    # Sesiones de usuario seguras.
+    # --- Configuración de cookies de sesión ---
+    # HttpOnly: JavaScript no puede leer la cookie (mitiga robo por XSS).
     app.config.setdefault("SESSION_COOKIE_HTTPONLY", True)
-    # setdefault no alcanza: Flask trae SESSION_COOKIE_SAMESITE=None por defecto,
-    # y setdefault no sobreescribe un valor existente (aunque sea None).
+
+    # SameSite=Lax: la cookie no se envía en la mayoría de requests cross-site.
+    # Se usa asignación directa porque Flask puede traer None por defecto y
+    # setdefault no reemplaza un valor existente.
     if app.config.get("SESSION_COOKIE_SAMESITE") is None:
         app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
-    # En producción (con HTTPS) hay que poner SESSION_COOKIE_SECURE=True.
-    # En localhost se usa http, así que lo dejamos en False.
+
+    # Secure=False para localhost HTTP. En producción HTTPS debe ser True.
     app.config.setdefault("SESSION_COOKIE_SECURE", False)
 
-    # Default to enabled: the ``app`` test fixture turns it off explicitly,
-    # but other fixtures (e.g. ``secure_client``) rely on the default.
+    # Por defecto el rate limit está habilitado; los tests pueden desactivarlo.
     app.config.setdefault("RATELIMIT_ENABLED", True)
 
+    # Inicializa extensiones con la app.
     csrf.init_app(app)
     limiter.init_app(app)
 
     @app.errorhandler(CSRFError)
     def csrf_error(error):
+        """Responde con JSON claro cuando falta o es inválido el token CSRF."""
         return jsonify({"error": "Token CSRF inválido o faltante"}), 400
 
     @app.errorhandler(429)
     def too_many_requests(error):
+        """Responde con JSON cuando se supera el límite de requests."""
         return jsonify(
             {"error": "Demasiadas peticiones. Esperá un momento e intentá de nuevo."}
         ), 429
 
     @app.after_request
     def add_security_headers(response):
+        """Agrega cabeceras de seguridad a todas las respuestas HTTP."""
+        # CSP limita orígenes de recursos.
         response.headers["Content-Security-Policy"] = CONTENT_SECURITY_POLICY
+        # Evita que la página sea embebida en un iframe (clickjacking).
         response.headers["X-Frame-Options"] = "DENY"
+        # Evita que el navegador "adivine" el tipo MIME.
         response.headers["X-Content-Type-Options"] = "nosniff"
         return response

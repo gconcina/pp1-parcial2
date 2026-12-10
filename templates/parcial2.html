@@ -4,7 +4,20 @@
 
 {% block body_attrs %}class="d-flex flex-column min-vh-100"{% endblock %}
 
+ {#
+   Plantilla principal de la tienda.
+   Extiende base.html y define el contenido visible:
+   - navbar
+   - hero/banner
+   - filtros de búsqueda
+   - grilla de productos (renderizada por JS)
+   - offcanvas del carrito
+   - modal de checkout
+   - footer
+   - widget de chat
+ #}
 {% block content %}
+  <!-- Barra de navegación superior con marca y botón de carrito (mobile). -->
   <nav class="navbar navbar-expand-lg navbar-light bg-white border-bottom sticky-top py-3">
     <div class="container">
       <a class="navbar-brand d-flex items-center gap-2 font-heading fw-bold" href="#">
@@ -21,8 +34,9 @@
     </div>
   </nav>
 
+  <!-- Contenedor principal de la tienda. -->
   <div class="container my-4">
-    <!-- Hero Banner -->
+    <!-- Hero/banner promocional de la portada. -->
     <div class="hero-banner p-4 p-md-5 mb-4">
       <div class="row align-items-center">
         <div class="col-lg-8">
@@ -33,7 +47,7 @@
       </div>
     </div>
 
-    <!-- Search & Filter Controls -->
+    <!-- Controles de búsqueda y filtros (texto, categoría, precio min/max). -->
     <div class="row g-3 mb-4 align-items-center bg-white p-3 rounded-4 shadow-sm border">
       <div class="col-md-7 col-lg-8">
         <div class="input-group">
@@ -61,11 +75,12 @@
       </div>
     </div>
 
+    <!-- Grilla donde JS inserta dinámicamente las cards de productos. -->
     <div id="products-grid" class="row g-4">
       <!-- Dynamic JS Content Cards -->
     </div>
 
-    <!-- Empty State -->
+    <!-- Estado vacío: se muestra cuando no hay productos para los filtros. -->
     <div id="no-products" class="text-center py-5 d-none">
       <i class="fa-solid fa-folder-open text-muted display-1 mb-3"></i>
       <h4 class="fw-bold text-secondary">No se encontraron artículos</h4>
@@ -73,6 +88,7 @@
     </div>
   </div>
 
+  <!-- Offcanvas lateral: carrito de compras. -->
   <div class="offcanvas offcanvas-end" tabindex="-1" id="cartOffcanvas" aria-labelledby="cartOffcanvasLabel">
     <div class="offcanvas-header border-bottom bg-light">
       <h5 class="offcanvas-title font-heading fw-bold text-dark" id="cartOffcanvasLabel">
@@ -82,12 +98,12 @@
     </div>
 
     <div class="offcanvas-body d-flex flex-column">
-      <!-- Cart List Items -->
+      <!-- Lista de ítems del carrito (JS renderiza acá). -->
       <div id="cart-items-container" class="flex-grow-1 overflow-y-auto pe-1">
         <!-- Dynamic JS Cart Row -->
       </div>
 
-      <!-- Cart Totals & Actions -->
+      <!-- Totales y acciones del carrito (vaciar / finalizar compra). -->
       <div class="border-top pt-3 mt-3 bg-white">
         <div class="d-flex justify-content-between text-muted mb-1">
           <span>Subtotal</span>
@@ -118,12 +134,13 @@
     </div>
   </div>
 
-  <!-- Floating Cart Toggle Button -->
+  <!-- Botón flotante para abrir el carrito en desktop. -->
   <button class="btn-floating-cart d-none d-lg-flex" data-bs-toggle="offcanvas" data-bs-target="#cartOffcanvas">
     <i class="fa-solid fa-cart-shopping"></i>
     <span id="floating-cart-badge" class="cart-badge-count">0</span>
   </button>
 
+  <!-- Modal de checkout: confirmación y resultado de compra. -->
   <div class="modal fade" id="checkoutModal" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered">
       <div class="modal-content border-0 rounded-4 shadow-lg">
@@ -138,7 +155,7 @@
             <span id="order-id" class="fw-bold text-dark font-monospace">#LUM-94820</span>
           </div>
 
-          <!-- Pending order summary, visible only in the confirm state -->
+          <!-- Resumen del pedido (solo visible en estado de confirmación). -->
           <div id="checkout-summary" class="text-start mb-4 d-none"></div>
 
           <div class="d-grid gap-2">
@@ -154,13 +171,14 @@
     </div>
   </div>
 
+  <!-- Footer de la página. -->
   <footer class="bg-white border-top mt-auto py-4">
     <div class="container text-center text-muted fs-7">
       <p class="mb-0">© 2026 Lúmen Librería &amp; Papelería Técnica. Todos los derechos reservados.</p>
     </div>
   </footer>
 
-  <!-- Chatbot widget -->
+  <!-- Widget de chatbot (botón flotante + panel). -->
   <button type="button" id="chat-toggle" class="chat-toggle" aria-label="Abrir chat">
     <i class="fa-solid fa-comments"></i>
   </button>

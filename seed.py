@@ -1,14 +1,15 @@
-"""Seed data for the Lúmen catalog.
+"""Datos de seed (carga inicial) del catálogo de Lúmen.
 
-The eight products below are the original catalog of the static page, kept
-verbatim (copy and remote image URLs) so the converted app shows the same
-storefront.
+Contiene los 8 productos originales de la versión estática. El seed se usa
+para poblar la base SQLite manteniendo el mismo catálogo visible.
 """
 
 from decimal import Decimal
 
 from models import Product, db
 
+# Lista de productos a insertar.
+# Se usa Decimal para precios porque es más seguro que float para dinero.
 PRODUCTS = [
     {
         "sku": "p1",
@@ -137,17 +138,24 @@ PRODUCTS = [
 
 
 def seed_database():
-    """Insert the catalog when the products table is empty.
+    """Inserta el catálogo solo si la tabla de productos está vacía.
 
-    Returns a ``(inserted, skipped)`` tuple. The operation is idempotent: it
-    does nothing when products already exist.
+    Retorna:
+        tuple[int, int]: (insertados, omitidos)
+
+    Es idempotente: si ya hay productos, no duplica datos.
     """
+    # Cuenta cuántos productos existen en la tabla.
     existing = db.session.scalar(db.select(db.func.count(Product.id))) or 0
     if existing:
+        # Si ya hay datos, no se inserta nada.
         return 0, existing
 
+    # Crea un objeto Product por cada diccionario del catálogo y lo agrega a la sesión.
     for product in PRODUCTS:
         db.session.add(Product(**product))
+
+    # Confirma la transacción en la base.
     db.session.commit()
 
     return len(PRODUCTS), 0

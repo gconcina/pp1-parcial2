@@ -1,58 +1,63 @@
 /**
- * Lúmen storefront front-end.
+ * Frontend de la tienda Lúmen (JavaScript vanilla, sin frameworks).
  *
- * Vanilla JS (no framework, no build step) consuming the Flask JSON API:
- *   - GET  /api/products   catalog with server-side filters
- *   - GET  /api/categories category slugs + labels
- *   - POST /api/checkout   order creation
+ * ¿Qué hace este archivo?
+ * - Carga el catálogo desde la API Flask (GET /api/products).
+ * - Carga categorías (GET /api/categories).
+ * - Aplica filtros (búsqueda, categoría, precio mínimo/máximo) y vuelve a pedir datos.
+ * - Maneja el carrito en memoria + localStorage.
+ * - Renderiza tarjetas de productos y filas del carrito en el DOM.
+ * - Envía el checkout al backend (POST /api/checkout) con JSON + token CSRF.
+ * - Maneja el widget de chat (POST /api/chat).
  *
- * The server owns the stock: the client only mirrors it to render
- * "en stock" / "Sin stock" labels and to block adding more units than
- * the server has available.
+ * Punto importante de arquitectura:
+ * - El stock real lo decide el servidor. El frontend solo lo refleja para UX.
+ * - La API intercambia datos en formato JSON.
  */
 (function () {
   'use strict';
 
-  /** localStorage key holding the shopping cart. */
+  // Clave usada en localStorage para guardar el carrito entre recargas.
   var CART_STORAGE_KEY = 'parcial2_cart';
-  /** Fixed IVA rate (same value the server applies). */
+  // Tasa de IVA usada en el frontend para mostrar totales (el servidor recalcula igual).
   var TAX_RATE = 0.21;
-  /** Debounce applied to the free-text search field. */
+  // Tiempo de espera (ms) para no disparar búsquedas en cada tecla.
   var SEARCH_DEBOUNCE_MS = 250;
-  /** Placeholder used when a product image fails to load. */
+  // Imagen de respaldo si falla la carga de una imagen real.
   var PLACEHOLDER_IMAGE = 'https://placehold.co/500x350/e2e8f0/1e293b?text=';
-  /** Endpoint paths. */
+  // Rutas de la API backend.
   var API_PRODUCTS = '/api/products';
   var API_CATEGORIES = '/api/categories';
   var API_CHECKOUT = '/api/checkout';
 
-  /** Application state. */
+  // Estado global de la aplicación (memoria del frontend).
   var state = {
-    /** @type {Array<{product_id:number,title:string,price:number,image:string,quantity:number}>} */
+    // Carrito: lista de ítems con id, título, precio, imagen y cantidad.
     cart: [],
-    /** Products of the last applied filter, used to render the grid. */
+    // Último catálogo recibido (ya filtrado por backend) para renderizar la grilla.
     catalog: [],
-    /** Every product seen so far, keyed by id. */
+    // Índice de productos por id (cache local para acceder rápido).
     productById: new Map(),
-    /** Server stock per product id. */
+    // Stock conocido por producto (según respuestas del servidor).
     stockById: new Map(),
-    /** Active filters, always sent to the server. */
+    // Filtros activos que se envían como query params al backend.
     filters: { q: '', category: 'all', minPrice: '', maxPrice: '' },
-    /** Incremented on every catalog request to discard stale responses. */
+    // Contador para ignorar respuestas viejas si llegó una búsqueda más nueva.
     requestId: 0,
-    /** Timer handle of the pending search debounce. */
+    // ID del timeout del debounce de búsqueda.
     searchTimer: null,
-    /** 'confirm' or 'success'. */
+    // Estado del modal de checkout: confirmación o éxito.
     checkoutState: 'confirm'
   };
 
-  /** Cached DOM references. */
+  // Referencias cacheadas a elementos del DOM (evita buscarlos repetidamente).
   var dom = {};
 
   // ---------------------------------------------------------------------
-  // Helpers
+  // Helpers (funciones utilitarias)
   // ---------------------------------------------------------------------
 
+    // Atajo para document.getElementById.
   function byId(id) {
     return document.getElementById(id);
   }
@@ -63,6 +68,7 @@
    *
    * @returns {object}
    */
+    // Construye headers para POST JSON e incluye el token CSRF del <meta>.
   function postHeaders() {
     var meta = document.querySelector('meta[name="csrf-token"]');
     return {
@@ -79,6 +85,7 @@
    * @param {string=} text
    * @returns {HTMLElement}
    */
+    // Crea un elemento DOM con clase y texto opcional (evita innerHTML inseguro).
   function el(tag, className, text) {
     var node = document.createElement(tag);
     if (className) {
@@ -96,6 +103,7 @@
    * @param {number} value
    * @returns {string}
    */
+    // Formatea número como moneda con 2 decimales ($X.XX).
   function money(value) {
     return '$' + Number(value || 0).toFixed(2);
   }
@@ -105,6 +113,7 @@
    *
    * @returns {URLSearchParams}
    */
+    // Arma query params para /api/products según filtros activos.
   function buildQuery() {
     var params = new URLSearchParams();
     var filters = state.filters;
@@ -132,6 +141,7 @@
    * @param {RequestInit=} options
    * @returns {Promise<{ok:boolean,status:number,payload:object}>}
    */
+    // Wrapper de fetch que parsea JSON y devuelve {ok,status,payload}.
   function requestJson(url, options) {
     return fetch(url, options)
       .then(function (response) {
@@ -156,6 +166,7 @@
    * @param {number} productId
    * @returns {number}
    */
+    // Devuelve stock conocido para un producto.
   function stockFor(productId) {
     var stock = state.stockById.get(productId);
     return typeof stock === 'number' ? stock : 0;
@@ -167,6 +178,7 @@
    * @param {number} productId
    * @returns {number}
    */
+    // Devuelve cuántas unidades de un producto hay en el carrito.
   function cartQty(productId) {
     var found = 0;
     state.cart.forEach(function (item) {
@@ -182,6 +194,7 @@
    *
    * @param {Array<object>} products
    */
+    // Guarda productos en índices locales (por id y stock).
   function indexProducts(products) {
     products.forEach(function (product) {
       state.productById.set(product.id, product);
@@ -190,7 +203,7 @@
   }
 
   // ---------------------------------------------------------------------
-  // Catalog
+  // Catálogo: carga desde API y renderizado de tarjetas
   // ---------------------------------------------------------------------
 
   /**
@@ -198,6 +211,7 @@
    *
    * @returns {Promise<void>}
    */
+    // Pide productos filtrados al backend y renderiza la grilla.
   function loadCatalog() {
     var requestId = ++state.requestId;
     var query = buildQuery().toString();
@@ -224,6 +238,7 @@
    *
    * @returns {Promise<void>}
    */
+    // Pide catálogo completo para refrescar stock sin cambiar el filtro visible.
   function loadStockIndex() {
     return requestJson(API_PRODUCTS).then(function (result) {
       if (!result.ok) {
@@ -239,6 +254,7 @@
    *
    * @returns {Promise<void>}
    */
+    // Carga categorías desde la API y rellena el <select>.
   function loadCategories() {
     return requestJson(API_CATEGORIES).then(function (result) {
       if (!result.ok) {
@@ -267,6 +283,7 @@
   /**
    * Render the product grid from the last catalog response.
    */
+    // Dibuja la grilla de productos o el estado vacío.
   function renderGrid() {
     var grid = dom.productsGrid;
     var emptyState = dom.noProducts;
@@ -290,6 +307,7 @@
    * @param {object} product
    * @returns {HTMLElement}
    */
+    // Construye la card DOM de un producto (imagen, precio, stock, botón).
   function buildProductCard(product) {
     var inCart = cartQty(product.id);
     var stockLeft = stockFor(product.id) - inCart;
@@ -357,12 +375,13 @@
   }
 
   // ---------------------------------------------------------------------
-  // Cart
+  // Carrito: persistencia, operaciones y renderizado
   // ---------------------------------------------------------------------
 
   /**
    * Persist the cart in localStorage.
    */
+    // Persiste el carrito en localStorage (JSON).
   function saveCart() {
     try {
       window.localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(state.cart));
@@ -374,6 +393,7 @@
   /**
    * Restore the cart from localStorage.
    */
+    // Carga y sanea el carrito desde localStorage.
   function loadCart() {
     var raw = null;
     try {
@@ -419,6 +439,7 @@
    *
    * @param {number} productId
    */
+    // Agrega 1 unidad al carrito respetando stock disponible.
   function addToCart(productId) {
     var id = Number(productId);
     var product = state.productById.get(id);
@@ -467,6 +488,7 @@
    * @param {number} productId
    * @param {number} delta
    */
+    // Suma/resta cantidad de un ítem del carrito (delta +1/-1).
   function changeQty(productId, delta) {
     var id = Number(productId);
     var item = null;
@@ -507,6 +529,7 @@
    *
    * @param {number} productId
    */
+    // Elimina un producto del carrito.
   function removeFromCart(productId) {
     var id = Number(productId);
     state.cart = state.cart.filter(function (item) {
@@ -519,6 +542,7 @@
   /**
    * Empty the cart.
    */
+    // Vacía todo el carrito.
   function clearCart() {
     state.cart = [];
     saveCart();
@@ -530,6 +554,7 @@
    * filter is preserved because the grid is rendered from the last
    * (already filtered) catalog response.
    */
+    // Refresca stock, grilla y UI del carrito.
   function refreshAll() {
     renderGrid();
     updateCartUI();
@@ -538,6 +563,7 @@
   /**
    * Render the cart drawer: rows, empty state, totals and counters.
    */
+    // Recalcula subtotal/IVA/total y redibuja el carrito.
   function updateCartUI() {
     var container = dom.cartItems;
     container.innerHTML = '';
@@ -575,6 +601,7 @@
    * @param {object} item
    * @returns {HTMLElement}
    */
+    // Construye una fila visual del carrito con controles +/- y eliminar.
   function buildCartRow(item) {
     var row = el('div', 'cart-item-row mb-3');
     var wrapper = el('div', 'd-flex align-items-center gap-3');
@@ -656,12 +683,13 @@
   }
 
   // ---------------------------------------------------------------------
-  // Checkout
+  // Checkout: confirmación, envío al backend y manejo de respuesta
   // ---------------------------------------------------------------------
 
   /**
    * Open the cart drawer.
    */
+    // Abre el offcanvas del carrito (Bootstrap).
   function openCartDrawer() {
     var drawer = document.getElementById('cartOffcanvas');
     if (!drawer || typeof bootstrap === 'undefined') {
@@ -674,6 +702,7 @@
   /**
    * Hide the checkout modal.
    */
+    // Cierra el modal de checkout.
   function hideCheckoutModal() {
     var instance = bootstrap.Modal.getInstance(dom.checkoutModal);
     if (instance) {
@@ -684,6 +713,7 @@
   /**
    * Render the pending order summary shown in the confirm state.
    */
+    // Renderiza resumen de líneas del pedido en el modal.
   function renderCheckoutSummary() {
     var container = dom.checkoutSummary;
     container.innerHTML = '';
@@ -726,6 +756,7 @@
    * @param {string} mode 'confirm' or 'success'
    * @param {string=} orderNumber
    */
+    // Cambia el modal entre modo confirmación y éxito.
   function setCheckoutModalState(mode, orderNumber) {
     state.checkoutState = mode;
 
@@ -756,6 +787,7 @@
   /**
    * Open the checkout modal in its confirm state.
    */
+    // Inicia flujo de checkout: valida carrito y muestra confirmación.
   function checkout() {
     if (!state.cart.length) {
       alert('Tu carrito está vacío. Agrega al menos un producto antes de finalizar la compra.');
@@ -769,6 +801,7 @@
   /**
    * Dispatch the primary button of the checkout modal.
    */
+    // Decide qué hace el botón principal del modal según el estado.
   function handleCheckoutPrimaryAction() {
     if (state.checkoutState === 'success') {
       finalizePurchase();
@@ -782,6 +815,7 @@
    *
    * @returns {Promise<void>}
    */
+    // POST /api/checkout: envía carrito al backend y procesa respuesta.
   function confirmOrder() {
     if (!state.cart.length) {
       alert('Tu carrito está vacío. Agrega al menos un producto antes de finalizar la compra.');
@@ -829,6 +863,7 @@
   /**
    * Close the modal and empty the cart after a successful order.
    */
+    // Cierra modal de éxito y limpia el carrito local.
   function finalizePurchase() {
     state.cart = [];
     saveCart();
@@ -1109,6 +1144,7 @@
   /**
    * Cache the DOM references used across the application.
    */
+    // Guarda referencias a elementos del DOM en state/dom.
   function cacheDom() {
     dom.productsGrid = byId('products-grid');
     dom.noProducts = byId('no-products');
@@ -1145,6 +1181,7 @@
   /**
    * Application entry point.
    */
+    // Punto de arranque: cachea DOM, wirea eventos y carga datos iniciales.
   function init() {
     cacheDom();
     loadCart();
