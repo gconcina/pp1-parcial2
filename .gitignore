@@ -10,3 +10,6 @@ __pycache__/
 # Borrador editable del parcial (no se versiona)
 parcial2_pp1.docx
 .~*
+
+# Carpetas/archivos ocultos internos
+.atl/
