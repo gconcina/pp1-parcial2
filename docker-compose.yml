@@ -1,0 +1,13 @@
+services:
+  web:
+    build: .
+    container_name: lumen-pp1
+    ports:
+      - "0.0.0.0:5000:5000"
+    volumes:
+      # Persiste DB y archivos subidos
+      - ./instance:/app/instance
+    environment:
+      - FLASK_APP=app
+      - VOSK_MODEL_PATH=/opt/vosk-model
+    restart: unless-stopped

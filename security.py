@@ -10,9 +10,11 @@ Este módulo centraliza las protecciones pedidas en el parcial:
 - Rate limiting: Flask-Limiter limita la cantidad de requests por IP.
 - Anti clickjacking: cabecera X-Frame-Options para evitar iframes externos.
 - Cabeceras extra: X-Content-Type-Options para evitar MIME sniffing.
+- CORS: cabeceras Access-Control-Allow-* para controlar acceso cross-origin.
+- Cache-Control: política de caché explícita en respuestas.
 """
 
-from flask import jsonify
+from flask import jsonify, request
 from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
 from flask_wtf.csrf import CSRFError, CSRFProtect
@@ -33,14 +35,16 @@ limiter = Limiter(
 # - scripts propios y CDN de Bootstrap;
 # - estilos propios + Bootstrap + FontAwesome (+ inline por compatibilidad);
 # - fuentes propias y FontAwesome;
-# - imágenes propias, https y data: (las imágenes del catálogo vienen de URLs externas);
+# - imágenes propias, https y data: (catálogo + previews locales);
+# - media propia/data/blob para archivos multimedia subidos;
 # - no permite embeber la app en iframes de otros sitios.
 CONTENT_SECURITY_POLICY = (
     "default-src 'self'; "
     "script-src 'self' https://cdn.jsdelivr.net; "
     "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; "
     "font-src 'self' https://cdnjs.cloudflare.com; "
-    "img-src 'self' https: data:; "
+    "img-src 'self' https: data: blob:; "
+    "media-src 'self' data: blob:; "
     "connect-src 'self'; "
     "frame-ancestors 'none'; "
     "form-action 'self'; "
@@ -92,4 +96,25 @@ def init_security(app):
         response.headers["X-Frame-Options"] = "DENY"
         # Evita que el navegador "adivine" el tipo MIME.
         response.headers["X-Content-Type-Options"] = "nosniff"
+
+        # --- CORS (Cross-Origin Resource Sharing) ---
+        # Permite requests cross-origin controlados (útil para evaluación/API).
+        response.headers["Access-Control-Allow-Origin"] = "*"
+        response.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+        response.headers["Access-Control-Allow-Headers"] = "Content-Type, X-CSRFToken"
+
+        # --- Cache-Control ---
+        # Para respuestas dinámicas/API se evita cache stale; archivos estáticos
+        # pueden ser cacheados por el navegador por un tiempo corto.
+        if request.path.startswith("/static/") or request.path.startswith("/uploads/"):
+            response.headers["Cache-Control"] = "public, max-age=3600"
+        else:
+            response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+            response.headers["Pragma"] = "no-cache"
+
         return response
+
+    @app.route("/api/<path:_any>", methods=["OPTIONS"])
+    def cors_preflight(_any):
+        """Responde preflight CORS para endpoints /api/*."""
+        return ("", 204)

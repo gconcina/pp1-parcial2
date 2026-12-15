@@ -282,3 +282,38 @@ h1, h2, h3, h4, .font-heading {
   border-radius: 12px;
   padding: 12px;
 }
+
+/* ------------------------------------------------------------------
+   Ajustes mobile-first (base para móvil, mejoras en pantallas grandes)
+   ------------------------------------------------------------------ */
+.chat-panel {
+  width: calc(100vw - 32px);
+  left: 16px;
+  right: 16px;
+  bottom: 88px;
+}
+.chat-toggle {
+  left: 16px;
+  bottom: 16px;
+}
+.btn-floating-cart {
+  right: 16px;
+  bottom: 16px;
+}
+
+@media (min-width: 768px) {
+  .chat-panel {
+    width: 360px;
+    left: 24px;
+    right: auto;
+    bottom: 96px;
+  }
+  .chat-toggle {
+    left: 24px;
+    bottom: 24px;
+  }
+  .btn-floating-cart {
+    right: 24px;
+    bottom: 24px;
+  }
+}

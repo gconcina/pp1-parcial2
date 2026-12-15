@@ -12,15 +12,22 @@ También contiene funciones auxiliares para parsear precios, redondear dinero,
 generar números de pedido y buscar productos para el chat.
 """
 
+import json
+import os
 import secrets
+import subprocess
+import tempfile
+import wave
 from decimal import ROUND_HALF_UP, Decimal
 
 import re
+from uuid import uuid4
 
-from flask import Blueprint, jsonify, render_template, request
+from flask import Blueprint, current_app, jsonify, render_template, request, send_from_directory
 from sqlalchemy.exc import IntegrityError
+from werkzeug.utils import secure_filename
 
-from models import Order, OrderItem, Product, db
+from models import Order, OrderItem, Product, Submission, db
 from security import limiter
 
 # Tasa de IVA fija aplicada sobre el subtotal (21%).
@@ -29,6 +36,15 @@ TAX_RATE = Decimal("0.21")
 CENT = Decimal("0.01")
 # Cantidad máxima de intentos para generar un número de pedido no usado.
 ORDER_NUMBER_ATTEMPTS = 10
+
+# Extensiones multimedia permitidas para el formulario (input file).
+ALLOWED_EXTENSIONS = {
+    "png", "jpg", "jpeg", "gif", "webp",
+    "mp3", "wav", "ogg", "m4a",
+    "mp4", "webm", "mov",
+}
+ALLOWED_MIME_PREFIXES = ("image/", "audio/", "video/")
+
 
 # Blueprint principal: agrupa rutas para registrarlas en la app.
 main = Blueprint("main", __name__)
@@ -489,3 +505,168 @@ def chat():
         "reply": "No entendí bien. Podés preguntarme por productos, stock, precios o categorías. Escribí \"ayuda\" para ver las opciones.",
         "suggestions": ["Ver catálogo", "Ayuda", "Buscar un artículo"],
     }), 200
+
+
+def _allowed_file(filename, mimetype):
+    """Valida que el archivo subido sea multimedia permitido."""
+    ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+    mime_ok = any((mimetype or "").startswith(prefix) for prefix in ALLOWED_MIME_PREFIXES)
+    return ext in ALLOWED_EXTENSIONS and mime_ok
+
+
+@main.post("/api/submissions")
+@limiter.limit("10 per minute")
+def create_submission():
+    """Recibe un formulario con archivo multimedia y lo guarda en backend.
+
+    Espera multipart/form-data con:
+    - name, email, message, client_id
+    - attachment (archivo)
+    """
+    name = (request.form.get("name") or "").strip()
+    email = (request.form.get("email") or "").strip()
+    message = (request.form.get("message") or "").strip()
+    client_id = (request.form.get("client_id") or "").strip() or "anon"
+    attachment = request.files.get("attachment")
+
+    if not name or not email or not message:
+        return jsonify({"error": "name, email y message son obligatorios"}), 400
+    if attachment is None or not attachment.filename:
+        return jsonify({"error": "El archivo adjunto es obligatorio"}), 400
+
+    filename = secure_filename(attachment.filename)
+    if not filename or not _allowed_file(filename, attachment.mimetype):
+        return jsonify({"error": "Tipo de archivo no permitido. Usá imagen, audio o video."}), 400
+
+    # Genera nombre único para evitar colisiones y path traversal.
+    ext = filename.rsplit(".", 1)[-1].lower()
+    stored_name = f"{uuid4().hex}.{ext}"
+    upload_folder = current_app.config["UPLOAD_FOLDER"]
+    os.makedirs(upload_folder, exist_ok=True)
+    save_path = os.path.join(upload_folder, stored_name)
+    attachment.save(save_path)
+
+    submission = Submission(
+        client_id=client_id[:64],
+        name=name[:120],
+        email=email[:120],
+        message=message,
+        attachment_name=filename[:255],
+        stored_name=stored_name,
+        attachment_mimetype=(attachment.mimetype or "")[:120],
+    )
+    db.session.add(submission)
+    db.session.commit()
+
+    return jsonify(submission.to_dict()), 201
+
+
+@main.get("/api/submissions")
+def list_submissions():
+    """Devuelve historial de envíos para un client_id."""
+    client_id = (request.args.get("client_id") or "").strip()
+    if not client_id:
+        return jsonify({"error": "client_id es requerido"}), 400
+
+    rows = db.session.scalars(
+        db.select(Submission)
+        .where(Submission.client_id == client_id)
+        .order_by(Submission.created_at.desc(), Submission.id.desc())
+    ).all()
+    return jsonify({
+        "submissions": [row.to_dict() for row in rows],
+        "count": len(rows),
+    })
+
+
+@main.get("/uploads/<path:filename>")
+def serve_upload(filename):
+    """Sirve archivos multimedia guardados en backend."""
+    upload_folder = current_app.config["UPLOAD_FOLDER"]
+    return send_from_directory(upload_folder, filename)
+
+
+# --- Reconocimiento de voz local (backend, Vosk) ---
+
+_vosk_model = None
+
+
+def _get_vosk_model():
+    """Carga el modelo de Vosk una sola vez (lazy)."""
+    global _vosk_model
+    if _vosk_model is not None:
+        return _vosk_model
+
+    model_path = current_app.config.get("VOSK_MODEL_PATH")
+    if not model_path or not os.path.isdir(model_path):
+        return None
+
+    from vosk import Model
+
+    _vosk_model = Model(model_path)
+    return _vosk_model
+
+
+@main.post("/api/speech-to-text")
+@limiter.limit("20 per minute")
+def speech_to_text():
+    """Transcribe audio enviado por el frontend usando Vosk en el backend.
+
+    Espera multipart/form-data con campo "audio".
+    Devuelve JSON: {"text": "..."}.
+    """
+    audio = request.files.get("audio")
+    if audio is None or not audio.filename:
+        return jsonify({"error": "Falta el archivo de audio"}), 400
+
+    model = _get_vosk_model()
+    if model is None:
+        return jsonify({
+            "error": "Modelo de voz no disponible en el servidor. Configurá VOSK_MODEL_PATH."
+        }), 503
+
+    # Guardar audio recibido a archivo temporal.
+    suffix = os.path.splitext(audio.filename)[1] or ".webm"
+    tmp_in = tempfile.NamedTemporaryFile(delete=False, suffix=suffix)
+    tmp_wav = tempfile.NamedTemporaryFile(delete=False, suffix=".wav")
+    try:
+        audio.save(tmp_in.name)
+        tmp_in.close()
+        tmp_wav.close()
+
+        # Convertir a WAV mono 16kHz (formato que espera Vosk).
+        cmd = [
+            "ffmpeg", "-y", "-i", tmp_in.name,
+            "-ac", "1", "-ar", "16000", "-f", "wav", tmp_wav.name,
+        ]
+        proc = subprocess.run(cmd, capture_output=True, text=True)
+        if proc.returncode != 0:
+            return jsonify({"error": "No se pudo procesar el audio"}), 400
+
+        from vosk import KaldiRecognizer
+
+        recognizer = KaldiRecognizer(model, 16000)
+        parts = []
+        with wave.open(tmp_wav.name, "rb") as wf:
+            while True:
+                data = wf.readframes(4000)
+                if len(data) == 0:
+                    break
+                if recognizer.AcceptWaveform(data):
+                    result = json.loads(recognizer.Result())
+                    text = (result.get("text") or "").strip()
+                    if text:
+                        parts.append(text)
+            final = json.loads(recognizer.FinalResult())
+            text = (final.get("text") or "").strip()
+            if text:
+                parts.append(text)
+
+        transcript = " ".join(parts).strip()
+        return jsonify({"text": transcript})
+    finally:
+        for path in (tmp_in.name, tmp_wav.name):
+            try:
+                os.unlink(path)
+            except OSError:
+                pass

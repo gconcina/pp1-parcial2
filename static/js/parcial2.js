@@ -19,6 +19,10 @@
 
   // Clave usada en localStorage para guardar el carrito entre recargas.
   var CART_STORAGE_KEY = 'parcial2_cart';
+  // Clave para historial del cliente (pedidos realizados).
+  var CLIENT_HISTORY_KEY = 'parcial2_client_history';
+  // Clave para historial de búsquedas.
+  var SEARCH_HISTORY_KEY = 'parcial2_search_history';
   // Tasa de IVA usada en el frontend para mostrar totales (el servidor recalcula igual).
   var TAX_RATE = 0.21;
   // Tiempo de espera (ms) para no disparar búsquedas en cada tecla.
@@ -47,7 +51,11 @@
     // ID del timeout del debounce de búsqueda.
     searchTimer: null,
     // Estado del modal de checkout: confirmación o éxito.
-    checkoutState: 'confirm'
+    checkoutState: 'confirm',
+    // Historial de pedidos del cliente.
+    clientHistory: [],
+    // Historial de búsquedas.
+    searchHistory: []
   };
 
   // Referencias cacheadas a elementos del DOM (evita buscarlos repetidamente).
@@ -842,7 +850,15 @@
         dom.primaryButton.disabled = false;
 
         if (result.status === 201) {
+          var orderedItems = state.cart.map(function (item) {
+            return { title: item.title, quantity: item.quantity };
+          });
           setCheckoutModalState('success', result.payload.order_number);
+          addClientHistoryEntry({
+            orderNumber: result.payload.order_number,
+            date: new Date().toLocaleString('es-AR'),
+            items: orderedItems
+          });
           return loadStockIndex();
         }
 
@@ -890,8 +906,20 @@
       state.filters.q = dom.searchInput.value;
       window.clearTimeout(state.searchTimer);
       state.searchTimer = window.setTimeout(function () {
+        if (state.filters.q && state.filters.q.trim()) {
+          addSearchHistory(state.filters.q.trim());
+        }
         loadCatalog();
       }, SEARCH_DEBOUNCE_MS);
+    });
+
+    // Guardar también al confirmar con Enter.
+    dom.searchInput.addEventListener('keydown', function (event) {
+      if (event.key === 'Enter') {
+        if (dom.searchInput.value && dom.searchInput.value.trim()) {
+          addSearchHistory(dom.searchInput.value.trim());
+        }
+      }
     });
 
     dom.categoryFilter.addEventListener('change', function () {
@@ -918,31 +946,28 @@
   }
 
   /**
-   * Wire the microphone button to the Web Speech API so the user can search
-   * by voice. Gracefully degrades: the button is hidden when the browser
-   * does not support speech recognition.
+   * Búsqueda por voz usando el backend local.
+   *
+   * En lugar de Web Speech API (Google), graba audio con MediaRecorder
+   * y lo envía a POST /api/speech-to-text para transcribirlo con Vosk.
    */
   function setupVoiceSearch() {
-    var SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!dom.voiceSearchBtn) {
       return;
     }
-    if (!SpeechRecognition) {
-      // Keep the button visible so the user gets feedback instead of a
-      // silently hidden control; explain on click.
+
+    // Verifica soporte de grabación de audio en el navegador.
+    if (!window.MediaRecorder || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       dom.voiceSearchBtn.addEventListener('click', function () {
-        alert('Tu navegador no soporta reconocimiento de voz. Probá con Chrome, Edge o Vivaldi actualizado.');
+        alert('Tu navegador no soporta grabación de audio para búsqueda por voz.');
       });
       return;
     }
 
-    var recognition = new SpeechRecognition();
-    recognition.lang = 'es-AR';
-    recognition.interimResults = false;
-    recognition.maxAlternatives = 1;
-    recognition.continuous = false;
-
     var listening = false;
+    var mediaRecorder = null;
+    var chunks = [];
+    var streamRef = null;
 
     function setListening(state) {
       listening = state;
@@ -953,7 +978,7 @@
         if (icon) {
           icon.className = 'fa-solid fa-microphone-lines';
         }
-        dom.searchInput.placeholder = 'Escuchando... hablá ahora';
+        dom.searchInput.placeholder = 'Escuchando... hablá y tocá de nuevo para buscar';
       } else {
         dom.voiceSearchBtn.classList.remove('btn-danger');
         dom.voiceSearchBtn.classList.add('btn-light');
@@ -964,71 +989,113 @@
       }
     }
 
-    recognition.onresult = function (event) {
-      var transcript = '';
-      for (var i = 0; i < event.results.length; i++) {
-        transcript += event.results[i][0].transcript;
+    function stopStream() {
+      if (streamRef) {
+        streamRef.getTracks().forEach(function (track) { track.stop(); });
+        streamRef = null;
       }
-      transcript = transcript.trim();
-      if (transcript) {
-        dom.searchInput.value = transcript;
-        // Reuse the existing debounced filter path.
-        dom.searchInput.dispatchEvent(new Event('input', { bubbles: true }));
-      }
-    };
+    }
 
-    recognition.onerror = function (event) {
-      if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
-        alert('No se pudo acceder al micrófono. Revisá los permisos del navegador.');
-      } else if (event.error === 'no-speech') {
-        // Silent: the user simply did not speak.
-      } else if (event.error === 'network') {
-        alert('Error de red: el reconocimiento de voz necesita conexión a internet (usa el servicio de Google). Verificá tu conexión y volvé a intentar.');
-      } else if (event.error !== 'aborted') {
-        alert('Error de reconocimiento de voz: ' + event.error);
-      }
-      setListening(false);
-    };
+    function sendAudio(blob) {
+      var formData = new FormData();
+      formData.append('audio', blob, 'voz.webm');
 
-    recognition.onend = function () {
-      setListening(false);
-    };
+      // Para FormData no seteamos Content-Type manualmente; el browser agrega boundary.
+      var headers = {};
+      var meta = document.querySelector('meta[name="csrf-token"]');
+      headers['X-CSRFToken'] = meta ? meta.getAttribute('content') : '';
 
-    var retryCount = 0;
-    dom.voiceSearchBtn.addEventListener('click', function () {
-      if (listening) {
-        try { recognition.stop(); } catch (e) { /* ignore */ }
-        setListening(false);
-        return;
-      }
-      try {
-        recognition.start();
-        setListening(true);
-        retryCount = 0;
-      } catch (e) {
-        // Recognition may already be running; ignore.
-        setListening(false);
-      }
-    });
-
-    // Retry once on a transient network error.
-    var originalOnError = recognition.onerror;
-    recognition.onerror = function (event) {
-      if (event.error === 'network' && retryCount === 0) {
-        retryCount = 1;
-        setListening(false);
-        window.setTimeout(function () {
-          try {
-            recognition.start();
-            setListening(true);
-          } catch (e) {
-            setListening(false);
+      dom.searchInput.placeholder = 'Transcribiendo audio...';
+      return fetch('/api/speech-to-text', {
+        method: 'POST',
+        headers: headers,
+        body: formData
+      })
+        .then(function (response) {
+          return response.json().catch(function () { return {}; }).then(function (payload) {
+            return { ok: response.ok, payload: payload || {} };
+          });
+        })
+        .then(function (result) {
+          if (!result.ok) {
+            alert(result.payload.error || 'No se pudo transcribir el audio.');
+            return;
           }
-        }, 800);
+          var transcript = (result.payload.text || '').trim();
+          if (!transcript) {
+            alert('No se entendió el audio. Probá de nuevo, más cerca del micrófono.');
+            return;
+          }
+          dom.searchInput.value = transcript;
+          addSearchHistory(transcript);
+          dom.searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+        })
+        .catch(function () {
+          alert('Error al enviar el audio al servidor.');
+        })
+        .finally(function () {
+          dom.searchInput.placeholder = 'Buscar por título o descripción (ej. Rotulador, Cuaderno, Escuadra)...';
+        });
+    }
+
+    dom.voiceSearchBtn.addEventListener('click', function () {
+      if (listening && mediaRecorder) {
+        try { mediaRecorder.stop(); } catch (e) { /* ignore */ }
+        setListening(false);
         return;
       }
-      originalOnError(event);
-    };
+
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        alert('Tu navegador no soporta acceso al micrófono.');
+        return;
+      }
+
+      navigator.mediaDevices.getUserMedia({ audio: true })
+        .then(function (stream) {
+          streamRef = stream;
+          chunks = [];
+          var options = {};
+          if (window.MediaRecorder.isTypeSupported('audio/webm;codecs=opus')) {
+            options.mimeType = 'audio/webm;codecs=opus';
+          } else if (window.MediaRecorder.isTypeSupported('audio/webm')) {
+            options.mimeType = 'audio/webm';
+          }
+          mediaRecorder = new MediaRecorder(stream, options);
+
+          mediaRecorder.ondataavailable = function (event) {
+            if (event.data && event.data.size > 0) {
+              chunks.push(event.data);
+            }
+          };
+
+          mediaRecorder.onstop = function () {
+            stopStream();
+            setListening(false);
+            if (!chunks.length) {
+              return;
+            }
+            var blob = new Blob(chunks, { type: mediaRecorder.mimeType || 'audio/webm' });
+            sendAudio(blob);
+          };
+
+          mediaRecorder.onerror = function () {
+            stopStream();
+            setListening(false);
+            alert('Error al grabar audio.');
+          };
+
+          mediaRecorder.start();
+          setListening(true);
+        })
+        .catch(function (err) {
+          setListening(false);
+          if (err && (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError')) {
+            alert('No se pudo acceder al micrófono. Revisá los permisos del navegador.');
+          } else {
+            alert('No se pudo iniciar la grabación de audio.');
+          }
+        });
+    });
   }
 
   /**
@@ -1141,13 +1208,133 @@
     });
   }
 
-  /**
-   * Cache the DOM references used across the application.
-   */
-    // Guarda referencias a elementos del DOM en state/dom.
+    // ---------------------------------------------------------------------
+  // Historial del cliente y de búsquedas (localStorage)
+  // ---------------------------------------------------------------------
+
+  // Carga historial de cliente desde localStorage.
+  function loadClientHistory() {
+    try {
+      var raw = window.localStorage.getItem(CLIENT_HISTORY_KEY);
+      var parsed = raw ? JSON.parse(raw) : [];
+      state.clientHistory = Array.isArray(parsed) ? parsed.slice(0, 20) : [];
+    } catch (err) {
+      state.clientHistory = [];
+    }
+  }
+
+  // Guarda historial de cliente en localStorage.
+  function saveClientHistory() {
+    try {
+      window.localStorage.setItem(CLIENT_HISTORY_KEY, JSON.stringify(state.clientHistory.slice(0, 20)));
+    } catch (err) {}
+  }
+
+  // Agrega un pedido al historial del cliente (número + artículos).
+  function addClientHistoryEntry(entry) {
+    state.clientHistory.unshift(entry);
+    state.clientHistory = state.clientHistory.slice(0, 20);
+    saveClientHistory();
+    renderClientHistory();
+  }
+
+  // Renderiza el menú desplegable de historial de pedidos del cliente.
+  function renderClientHistory() {
+    var menu = dom.clientHistoryMenu;
+    if (!menu) return;
+    menu.innerHTML = '';
+    if (!state.clientHistory.length) {
+      var empty = document.createElement('li');
+      empty.className = 'dropdown-item-text text-muted small';
+      empty.textContent = 'Sin pedidos todavía.';
+      menu.appendChild(empty);
+      return;
+    }
+    state.clientHistory.forEach(function (item) {
+      var li = document.createElement('li');
+      li.className = 'px-2 py-2 border-bottom';
+
+      // Compatibilidad con entradas viejas guardadas como string.
+      if (typeof item === 'string') {
+        var plain = document.createElement('span');
+        plain.className = 'small d-block';
+        plain.textContent = item;
+        li.appendChild(plain);
+        menu.appendChild(li);
+        return;
+      }
+
+      var title = document.createElement('div');
+      title.className = 'small fw-bold text-dark';
+      title.textContent = item.orderNumber || 'Pedido';
+      li.appendChild(title);
+
+      var meta = document.createElement('div');
+      meta.className = 'small text-muted';
+      meta.textContent = item.date || '';
+      li.appendChild(meta);
+
+      var list = document.createElement('ul');
+      list.className = 'mb-0 ps-3 small';
+      (item.items || []).forEach(function (line) {
+        var lineItem = document.createElement('li');
+        lineItem.textContent = line.title + ' x' + line.quantity;
+        list.appendChild(lineItem);
+      });
+      li.appendChild(list);
+
+      menu.appendChild(li);
+    });
+  }
+
+  // Carga historial de búsquedas.
+  function loadSearchHistory() {
+    try {
+      var raw = window.localStorage.getItem(SEARCH_HISTORY_KEY);
+      var parsed = raw ? JSON.parse(raw) : [];
+      state.searchHistory = Array.isArray(parsed) ? parsed.filter(function (x) { return typeof x === 'string' && x.trim(); }).slice(0, 10) : [];
+    } catch (err) {
+      state.searchHistory = [];
+    }
+  }
+
+  // Guarda historial de búsquedas.
+  function saveSearchHistory() {
+    try {
+      window.localStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(state.searchHistory.slice(0, 10)));
+    } catch (err) {}
+  }
+
+  // Agrega una búsqueda al historial (sin duplicados, más reciente primero).
+  function addSearchHistory(term) {
+    var clean = (term || '').trim();
+    if (!clean) return;
+    state.searchHistory = state.searchHistory.filter(function (x) { return x.toLowerCase() !== clean.toLowerCase(); });
+    state.searchHistory.unshift(clean);
+    state.searchHistory = state.searchHistory.slice(0, 10);
+    saveSearchHistory();
+    renderSearchHistory();
+  }
+
+  // Renderiza sugerencias de historial de búsqueda en el datalist.
+  function renderSearchHistory() {
+    var list = dom.searchHistoryList;
+    if (!list) return;
+    list.innerHTML = '';
+    state.searchHistory.forEach(function (term) {
+      var option = document.createElement('option');
+      option.value = term;
+      list.appendChild(option);
+    });
+  }
+
+  // Guarda referencias a elementos del DOM en state/dom.
   function cacheDom() {
     dom.productsGrid = byId('products-grid');
     dom.noProducts = byId('no-products');
+    dom.searchHistoryList = byId('search-history-list');
+    dom.clientHistoryMenu = byId('client-history-menu');
+    dom.clientHistoryButton = byId('client-history-button');
     dom.cartItems = byId('cart-items-container');
     dom.cartSubtotal = byId('cart-subtotal');
     dom.cartTax = byId('cart-tax');
@@ -1185,10 +1372,14 @@
   function init() {
     cacheDom();
     loadCart();
+    loadClientHistory();
+    loadSearchHistory();
     bindEvents();
     setupVoiceSearch();
     setupChat();
     updateCartUI();
+    renderClientHistory();
+    renderSearchHistory();
     loadCategories();
     loadCatalog();
   }

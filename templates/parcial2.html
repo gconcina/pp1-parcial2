@@ -27,10 +27,21 @@
         <span class="fs-4 text-dark ms-2">LÚMEN <span class="fs-6 text-muted fw-normal">| Papelería Técnica</span></span>
       </a>
 
-      <button class="btn btn-outline-dark d-lg-none relative" type="button" data-bs-toggle="offcanvas" data-bs-target="#cartOffcanvas">
-        <i class="fa-solid fa-cart-shopping"></i>
-        <span id="nav-cart-badge" class="badge bg-danger rounded-pill ms-1">0</span>
-      </button>
+      <div class="d-flex align-items-center gap-2">
+        <div class="dropdown">
+          <button class="btn btn-outline-secondary dropdown-toggle" type="button" id="client-history-button" data-bs-toggle="dropdown" aria-expanded="false">
+            <i class="fa-solid fa-clock-rotate-left me-1"></i>Historial de pedidos
+          </button>
+          <ul class="dropdown-menu dropdown-menu-end p-2" aria-labelledby="client-history-button" style="min-width: 280px; max-height: 320px; overflow-y: auto;" id="client-history-menu">
+            <li class="dropdown-item-text text-muted small">Sin historial.</li>
+          </ul>
+        </div>
+
+        <button class="btn btn-outline-dark d-lg-none relative" type="button" data-bs-toggle="offcanvas" data-bs-target="#cartOffcanvas">
+          <i class="fa-solid fa-cart-shopping"></i>
+          <span id="nav-cart-badge" class="badge bg-danger rounded-pill ms-1">0</span>
+        </button>
+      </div>
     </div>
   </nav>
 
@@ -54,7 +65,8 @@
           <span class="input-group-text bg-light border-end-0 rounded-start-3 text-muted">
             <i class="fa-solid fa-magnifying-glass"></i>
           </span>
-          <input type="text" id="search-input" class="form-control bg-light border-start-0 py-2" placeholder="Buscar por título o descripción (ej. Rotulador, Cuaderno, Escuadra)...">
+          <input type="text" id="search-input" list="search-history-list" class="form-control bg-light border-start-0 py-2" placeholder="Buscar por título o descripción (ej. Rotulador, Cuaderno, Escuadra)...">
+          <datalist id="search-history-list"></datalist>
           <button type="button" id="voice-search-btn" class="btn btn-light border" title="Buscar por voz" aria-label="Buscar por voz">
             <i class="fa-solid fa-microphone"></i>
           </button>
