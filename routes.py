@@ -21,13 +21,11 @@ import wave
 from decimal import ROUND_HALF_UP, Decimal
 
 import re
-from uuid import uuid4
 
-from flask import Blueprint, current_app, jsonify, render_template, request, send_from_directory
+from flask import Blueprint, current_app, jsonify, render_template, request
 from sqlalchemy.exc import IntegrityError
-from werkzeug.utils import secure_filename
 
-from models import Order, OrderItem, Product, Submission, db
+from models import Order, OrderItem, Product, db
 from security import limiter
 
 # Tasa de IVA fija aplicada sobre el subtotal (21%).
@@ -36,15 +34,6 @@ TAX_RATE = Decimal("0.21")
 CENT = Decimal("0.01")
 # Cantidad máxima de intentos para generar un número de pedido no usado.
 ORDER_NUMBER_ATTEMPTS = 10
-
-# Extensiones multimedia permitidas para el formulario (input file).
-ALLOWED_EXTENSIONS = {
-    "png", "jpg", "jpeg", "gif", "webp",
-    "mp3", "wav", "ogg", "m4a",
-    "mp4", "webm", "mov",
-}
-ALLOWED_MIME_PREFIXES = ("image/", "audio/", "video/")
-
 
 # Blueprint principal: agrupa rutas para registrarlas en la app.
 main = Blueprint("main", __name__)
@@ -507,92 +496,26 @@ def chat():
     }), 200
 
 
-def _allowed_file(filename, mimetype):
-    """Valida que el archivo subido sea multimedia permitido."""
-    ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
-    mime_ok = any((mimetype or "").startswith(prefix) for prefix in ALLOWED_MIME_PREFIXES)
-    return ext in ALLOWED_EXTENSIONS and mime_ok
-
-
-@main.post("/api/submissions")
-@limiter.limit("10 per minute")
-def create_submission():
-    """Recibe un formulario con archivo multimedia y lo guarda en backend.
-
-    Espera multipart/form-data con:
-    - name, email, message, client_id
-    - attachment (archivo)
-    """
-    name = (request.form.get("name") or "").strip()
-    email = (request.form.get("email") or "").strip()
-    message = (request.form.get("message") or "").strip()
-    client_id = (request.form.get("client_id") or "").strip() or "anon"
-    attachment = request.files.get("attachment")
-
-    if not name or not email or not message:
-        return jsonify({"error": "name, email y message son obligatorios"}), 400
-    if attachment is None or not attachment.filename:
-        return jsonify({"error": "El archivo adjunto es obligatorio"}), 400
-
-    filename = secure_filename(attachment.filename)
-    if not filename or not _allowed_file(filename, attachment.mimetype):
-        return jsonify({"error": "Tipo de archivo no permitido. Usá imagen, audio o video."}), 400
-
-    # Genera nombre único para evitar colisiones y path traversal.
-    ext = filename.rsplit(".", 1)[-1].lower()
-    stored_name = f"{uuid4().hex}.{ext}"
-    upload_folder = current_app.config["UPLOAD_FOLDER"]
-    os.makedirs(upload_folder, exist_ok=True)
-    save_path = os.path.join(upload_folder, stored_name)
-    attachment.save(save_path)
-
-    submission = Submission(
-        client_id=client_id[:64],
-        name=name[:120],
-        email=email[:120],
-        message=message,
-        attachment_name=filename[:255],
-        stored_name=stored_name,
-        attachment_mimetype=(attachment.mimetype or "")[:120],
-    )
-    db.session.add(submission)
-    db.session.commit()
-
-    return jsonify(submission.to_dict()), 201
-
-
-@main.get("/api/submissions")
-def list_submissions():
-    """Devuelve historial de envíos para un client_id."""
-    client_id = (request.args.get("client_id") or "").strip()
-    if not client_id:
-        return jsonify({"error": "client_id es requerido"}), 400
-
-    rows = db.session.scalars(
-        db.select(Submission)
-        .where(Submission.client_id == client_id)
-        .order_by(Submission.created_at.desc(), Submission.id.desc())
-    ).all()
-    return jsonify({
-        "submissions": [row.to_dict() for row in rows],
-        "count": len(rows),
-    })
-
-
-@main.get("/uploads/<path:filename>")
-def serve_upload(filename):
-    """Sirve archivos multimedia guardados en backend."""
-    upload_folder = current_app.config["UPLOAD_FOLDER"]
-    return send_from_directory(upload_folder, filename)
-
 
 # --- Reconocimiento de voz local (backend, Vosk) ---
+# Este bloque reemplaza la dependencia del Web Speech API (Google) por
+# transcripción local en el servidor:
+# 1) el navegador graba audio (MediaRecorder)
+# 2) lo envía a /api/speech-to-text
+# 3) el backend convierte el audio y lo transcribe con Vosk
+# 4) devuelve el texto al frontend para usarlo en la búsqueda
 
+# Caché global del modelo Vosk para no cargarlo en cada request.
 _vosk_model = None
 
 
 def _get_vosk_model():
-    """Carga el modelo de Vosk una sola vez (lazy)."""
+    """Carga el modelo de Vosk una sola vez (lazy).
+
+    - Si ya está cargado, lo reutiliza.
+    - Si la ruta no existe, devuelve None para responder 503 con error claro.
+    - La ruta se toma de app.config["VOSK_MODEL_PATH"].
+    """
     global _vosk_model
     if _vosk_model is not None:
         return _vosk_model
@@ -601,6 +524,7 @@ def _get_vosk_model():
     if not model_path or not os.path.isdir(model_path):
         return None
 
+    # Import local para no romper la app si Vosk no se usa en otros contextos.
     from vosk import Model
 
     _vosk_model = Model(model_path)
@@ -614,18 +538,30 @@ def speech_to_text():
 
     Espera multipart/form-data con campo "audio".
     Devuelve JSON: {"text": "..."}.
+
+    Flujo:
+    - valida que llegó un archivo;
+    - verifica que el modelo Vosk esté disponible;
+    - guarda audio temporalmente;
+    - convierte a WAV mono 16kHz con ffmpeg;
+    - transcribe con KaldiRecognizer;
+    - devuelve texto final;
+    - borra temporales siempre (finally).
     """
+    # 1) Validación de entrada: debe venir un archivo "audio".
     audio = request.files.get("audio")
     if audio is None or not audio.filename:
         return jsonify({"error": "Falta el archivo de audio"}), 400
 
+    # 2) Verifica que el modelo esté cargado/disponible.
     model = _get_vosk_model()
     if model is None:
         return jsonify({
             "error": "Modelo de voz no disponible en el servidor. Configurá VOSK_MODEL_PATH."
         }), 503
 
-    # Guardar audio recibido a archivo temporal.
+    # 3) Guardar audio recibido a archivos temporales.
+    # tmp_in: audio original (webm/wav/etc). tmp_wav: audio convertido para Vosk.
     suffix = os.path.splitext(audio.filename)[1] or ".webm"
     tmp_in = tempfile.NamedTemporaryFile(delete=False, suffix=suffix)
     tmp_wav = tempfile.NamedTemporaryFile(delete=False, suffix=".wav")
@@ -634,7 +570,8 @@ def speech_to_text():
         tmp_in.close()
         tmp_wav.close()
 
-        # Convertir a WAV mono 16kHz (formato que espera Vosk).
+        # 4) Convertir a WAV mono 16kHz (formato que espera Vosk).
+        # -ac 1 = mono, -ar 16000 = 16 kHz.
         cmd = [
             "ffmpeg", "-y", "-i", tmp_in.name,
             "-ac", "1", "-ar", "16000", "-f", "wav", tmp_wav.name,
@@ -643,28 +580,34 @@ def speech_to_text():
         if proc.returncode != 0:
             return jsonify({"error": "No se pudo procesar el audio"}), 400
 
+        # 5) Transcribir el WAV con Vosk.
         from vosk import KaldiRecognizer
 
         recognizer = KaldiRecognizer(model, 16000)
         parts = []
         with wave.open(tmp_wav.name, "rb") as wf:
+            # Lee el audio por bloques y lo va enviando al recognizer.
             while True:
                 data = wf.readframes(4000)
                 if len(data) == 0:
                     break
                 if recognizer.AcceptWaveform(data):
+                    # Resultado parcial cuando Vosk detecta un segmento completo.
                     result = json.loads(recognizer.Result())
                     text = (result.get("text") or "").strip()
                     if text:
                         parts.append(text)
+            # Resultado final del audio restante.
             final = json.loads(recognizer.FinalResult())
             text = (final.get("text") or "").strip()
             if text:
                 parts.append(text)
 
+        # 6) Une todos los fragmentos reconocidos en un solo texto.
         transcript = " ".join(parts).strip()
         return jsonify({"text": transcript})
     finally:
+        # 7) Limpieza: borrar archivos temporales aunque haya error.
         for path in (tmp_in.name, tmp_wav.name):
             try:
                 os.unlink(path)

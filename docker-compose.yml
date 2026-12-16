@@ -5,7 +5,7 @@ services:
     ports:
       - "0.0.0.0:5000:5000"
     volumes:
-      # Persiste DB y archivos subidos
+      # Persiste la DB SQLite
       - ./instance:/app/instance
     environment:
       - FLASK_APP=app

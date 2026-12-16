@@ -24,8 +24,8 @@ ENV VOSK_MODEL_PATH=/opt/vosk-model
 # Copiar el código del proyecto
 COPY . .
 
-# Asegurar carpeta instance para DB/uploads
-RUN mkdir -p instance/uploads
+# Asegurar carpeta instance para DB
+RUN mkdir -p instance
 
 # Puerto de la app Flask
 EXPOSE 5000

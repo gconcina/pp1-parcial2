@@ -106,7 +106,7 @@ def init_security(app):
         # --- Cache-Control ---
         # Para respuestas dinámicas/API se evita cache stale; archivos estáticos
         # pueden ser cacheados por el navegador por un tiempo corto.
-        if request.path.startswith("/static/") or request.path.startswith("/uploads/"):
+        if request.path.startswith("/static/"):
             response.headers["Cache-Control"] = "public, max-age=3600"
         else:
             response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"

@@ -72,7 +72,6 @@ def create_app(test_config=None):
 
     # Ruta absoluta al archivo de base de datos dentro de instance/.
     database_path = Path(app.instance_path) / DATABASE_FILENAME
-    upload_path = Path(app.instance_path) / "uploads"
 
     # Configuración base de la aplicación.
     app.config.from_mapping(
@@ -84,8 +83,6 @@ def create_app(test_config=None):
         ),
         # Se desactiva el tracking de modificaciones (consume recursos y no se usa).
         SQLALCHEMY_TRACK_MODIFICATIONS=False,
-        # Carpeta donde se guardan archivos multimedia subidos por formulario.
-        UPLOAD_FOLDER=os.environ.get("UPLOAD_FOLDER", str(upload_path)),
         # Límite de tamaño de upload (10 MB) para evitar abusos.
         MAX_CONTENT_LENGTH=10 * 1024 * 1024,
         # Ruta al modelo de Vosk para reconocimiento de voz local (backend).
@@ -102,8 +99,6 @@ def create_app(test_config=None):
 
     # Crea la carpeta instance/ si todavía no existe.
     Path(app.instance_path).mkdir(parents=True, exist_ok=True)
-    # Crea la carpeta de uploads para almacenamiento multimedia en backend.
-    Path(app.config["UPLOAD_FOLDER"]).mkdir(parents=True, exist_ok=True)
 
     # Vincula la instancia de SQLAlchemy con esta app Flask.
     db.init_app(app)
