@@ -317,3 +317,32 @@ h1, h2, h3, h4, .font-heading {
     bottom: 24px;
   }
 }
+
+/* Historial de pedidos: evitar desborde en mobile */
+#client-history-menu {
+  box-sizing: border-box;
+}
+#client-history-menu li {
+  white-space: normal;
+  word-break: break-word;
+}
+@media (max-width: 576px) {
+  #client-history-button {
+    font-size: 0.85rem;
+    padding-left: 0.5rem;
+    padding-right: 0.5rem;
+  }
+  /* En celular vertical el menú se fija al ancho de la pantalla */
+  #client-history-menu {
+    position: fixed !important;
+    top: 72px !important;
+    left: 0.5rem !important;
+    right: 0.5rem !important;
+    width: auto !important;
+    max-width: calc(100vw - 1rem) !important;
+    min-width: 0 !important;
+    transform: none !important;
+    max-height: 60vh;
+    overflow-y: auto;
+  }
+}

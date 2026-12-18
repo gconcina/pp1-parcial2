@@ -1253,11 +1253,14 @@
     state.clientHistory.forEach(function (item) {
       var li = document.createElement('li');
       li.className = 'px-2 py-2 border-bottom';
+      li.style.whiteSpace = 'normal';
+      li.style.wordBreak = 'break-word';
 
       // Compatibilidad con entradas viejas guardadas como string.
       if (typeof item === 'string') {
         var plain = document.createElement('span');
         plain.className = 'small d-block';
+        plain.style.whiteSpace = 'normal';
         plain.textContent = item;
         li.appendChild(plain);
         menu.appendChild(li);
@@ -1276,8 +1279,11 @@
 
       var list = document.createElement('ul');
       list.className = 'mb-0 ps-3 small';
+      list.style.whiteSpace = 'normal';
       (item.items || []).forEach(function (line) {
         var lineItem = document.createElement('li');
+        lineItem.style.whiteSpace = 'normal';
+        lineItem.style.wordBreak = 'break-word';
         lineItem.textContent = line.title + ' x' + line.quantity;
         list.appendChild(lineItem);
       });

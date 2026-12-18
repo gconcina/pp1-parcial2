@@ -19,20 +19,20 @@
 {% block content %}
   <!-- Barra de navegación superior con marca y botón de carrito (mobile). -->
   <nav class="navbar navbar-expand-lg navbar-light bg-white border-bottom sticky-top py-3">
-    <div class="container">
-      <a class="navbar-brand d-flex items-center gap-2 font-heading fw-bold" href="#">
+    <div class="container d-flex flex-wrap align-items-center justify-content-between gap-2">
+      <a class="navbar-brand d-flex items-center gap-2 font-heading fw-bold mb-0" href="#">
         <div class="navbar-brand-logo">
           <i class="fa-solid fa-pen-ruler"></i>
         </div>
-        <span class="fs-4 text-dark ms-2">LÚMEN <span class="fs-6 text-muted fw-normal">| Papelería Técnica</span></span>
+        <span class="fs-4 text-dark ms-2">LÚMEN <span class="fs-6 text-muted fw-normal d-none d-sm-inline">| Papelería Técnica</span></span>
       </a>
 
-      <div class="d-flex align-items-center gap-2">
+      <div class="d-flex align-items-center gap-2 ms-auto">
         <div class="dropdown">
           <button class="btn btn-outline-secondary dropdown-toggle" type="button" id="client-history-button" data-bs-toggle="dropdown" aria-expanded="false">
-            <i class="fa-solid fa-clock-rotate-left me-1"></i>Historial de pedidos
+            <i class="fa-solid fa-clock-rotate-left me-1"></i><span class="d-none d-sm-inline">Historial de pedidos</span><span class="d-inline d-sm-none">Pedidos</span>
           </button>
-          <ul class="dropdown-menu dropdown-menu-end p-2" aria-labelledby="client-history-button" style="min-width: 280px; max-height: 320px; overflow-y: auto;" id="client-history-menu">
+          <ul class="dropdown-menu dropdown-menu-end p-2" aria-labelledby="client-history-button" style="min-width: min(280px, calc(100vw - 2rem)); max-width: calc(100vw - 2rem); max-height: 320px; overflow-y: auto; overflow-x: hidden;" id="client-history-menu">
             <li class="dropdown-item-text text-muted small">Sin historial.</li>
           </ul>
         </div>
